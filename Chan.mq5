@@ -518,58 +518,74 @@ void PlotSegments() {
 void IdentifyCentrals() {
    ArrayFree(allCentrals);
    int totalPoints = (InpCentralLevel == LEVEL_STROKE) ? ArraySize(allStrokes) : ArraySize(allSegments);
-   if(totalPoints < 4) return;
+   
+   // 至少需要 5 个点才能形成：1根进入段 + 3根重叠段 = 4根线段
+   if(totalPoints < 5) return; 
 
-   int i = 3; 
-   while(i < totalPoints) {
-      double p[4];
-      datetime t[4];
+   int i = 1; // 从第一根线段（点0到点1）开始作为进入段
+   while(i < totalPoints - 3) {
+      double p[5];
+      datetime t[5];
 
-      // 1. 提取连续 4 个点（形成 3 段）
-      for(int j=0; j<4; j++) {
-         if(InpCentralLevel == LEVEL_STROKE) { p[j] = allStrokes[i-3+j].price; t[j] = allStrokes[i-3+j].time; }
-         else { p[j] = allSegments[i-3+j].price; t[j] = allSegments[i-3+j].time; }
+      // 提取连续 5 个点 (形成 4 段走势)
+      for(int j=0; j<5; j++) {
+         if(InpCentralLevel == LEVEL_STROKE) { p[j] = allStrokes[i+j-1].price; t[j] = allStrokes[i+j-1].time; }
+         else { p[j] = allSegments[i+j-1].price; t[j] = allSegments[i+j-1].time; }
       }
 
-      // 2. 计算前三段的重叠区间
-      double g1 = MathMax(p[0], p[1]), d1 = MathMin(p[0], p[1]);
-      double g2 = MathMax(p[1], p[2]), d2 = MathMin(p[1], p[2]);
-      double g3 = MathMax(p[2], p[3]), d3 = MathMin(p[2], p[3]);
+      // 判断进入段方向 (点0 -> 点1)
+      bool isUpEntry = (p[1] > p[0]); 
+      
+      // 根据你的逻辑：
+      // 第二段(点1-点2)终点 p[2] 记录一端
+      // 第三段(点2-点3)终点 p[3] 记录另一端
+      // 第四段(点3-点4)必须与前两段有重叠
+      
+      double zg, zd;
+      if(isUpEntry) {
+         // 上升进入：p[2] 是回调低点(ZD), p[3] 是回升高点(ZG)
+         zd = p[2];
+         zg = p[3];
+      } else {
+         // 下降进入：p[2] 是回升高点(ZG), p[3] 是回调低点(ZD)
+         zg = p[2];
+         zd = p[3];
+      }
 
-      double zg = MathMin(g1, MathMin(g2, g3));
-      double zd = MathMax(d1, MathMax(d2, d3));
+      // 确保 zg 永远大于 zd (容错处理)
+      double top = MathMax(zg, zd);
+      double bottom = MathMin(zg, zd);
 
-      // 3. 如果前三段有重叠，中枢成立
-      if(zg > zd) {
+      // 检查第四段(p3-p4)是否与 [bottom, top] 区间有重叠
+      double s4_high = MathMax(p[3], p[4]);
+      double s4_low  = MathMin(p[3], p[4]);
+
+      if(s4_low <= top && s4_high >= bottom) {
+         // 中枢成立
          int csz = ArraySize(allCentrals);
          ArrayResize(allCentrals, csz + 1);
-         allCentrals[csz].high = zg;
-         allCentrals[csz].low = zd;
-         allCentrals[csz].start = t[0];
-         allCentrals[csz].end = t[3];
+         allCentrals[csz].high  = top;
+         allCentrals[csz].low   = bottom;
+         allCentrals[csz].start = t[1]; // 中枢从进入段结束（第二段开始）计算
+         allCentrals[csz].end   = t[4];
 
-         // 4. 寻找该中枢的结束点（中枢维持/延伸逻辑）
-         int k = i + 1;
+         // 维持逻辑：直到某一段完全脱离中枢
+         int k = i + 4;
          while(k < totalPoints) {
             double pk_prev = (InpCentralLevel == LEVEL_STROKE) ? allStrokes[k-1].price : allSegments[k-1].price;
             double pk_curr = (InpCentralLevel == LEVEL_STROKE) ? allStrokes[k].price : allSegments[k].price;
             datetime tk_curr = (InpCentralLevel == LEVEL_STROKE) ? allStrokes[k].time : allSegments[k].time;
 
-            double seg_high = MathMax(pk_prev, pk_curr);
-            double seg_low  = MathMin(pk_prev, pk_curr);
-
-            // 如果这一段完全脱离了中枢区间 (ZG/ZD)，中枢结束
-            if(seg_low > zg || seg_high < zd) {
-               break; 
+            if(MathMin(pk_prev, pk_curr) > top || MathMax(pk_prev, pk_curr) < bottom) {
+               break; // 完全脱离
             } else {
-               // 只要还有重叠，中枢就往右延伸
                allCentrals[csz].end = tk_curr;
                k++;
             }
          }
-         i = k + 3; // 跳到结束点之后，重新寻找下一个中枢
+         i = k; // 从破坏点开始寻找下一个进入段
       } else {
-         i++; // 如果前三段不重叠，往后挪一点再试
+         i++; // 不构成中枢，向后移动一格
       }
    }
 }
